@@ -1,4 +1,7 @@
 .globaltype __stack_pointer, i32
+#ifdef __wasm_atomics__
+.globaltype __tls_base, i32
+#endif
 
 .functype start_unwind (i32) -> ()
 .import_module start_unwind, asyncify
@@ -19,20 +22,42 @@
 tinygo_unwind: // func (state *stackState) unwind()
     .functype tinygo_unwind (i32) -> ()
     // Check if we are rewinding.
+#ifdef __wasm_atomics__
+    global.get __tls_base
+    i32.const tinygo_rewinding@TLSREL
+    i32.add
+    i32.load8_u 0
+#else
     i32.const 0
     i32.load8_u tinygo_rewinding
+#endif
     if // if tinygo_rewinding {
     // Stop rewinding.
     call stop_rewind
+#ifdef __wasm_atomics__
+    global.get __tls_base
+    i32.const tinygo_panic_rewinding@TLSREL
+    i32.add
+    i32.load8_u 0
+#else
     i32.const 0
     i32.load8_u tinygo_panic_rewinding
+#endif
     if
     // Trap as soon as the original frames have been reconstructed.
     unreachable
     end_if
+#ifdef __wasm_atomics__
+    global.get __tls_base
+    i32.const tinygo_rewinding@TLSREL
+    i32.add
+    i32.const 0
+    i32.store8 0
+#else
     i32.const 0
     i32.const 0
     i32.store8 tinygo_rewinding // tinygo_rewinding = false;
+#endif
     else
     // Save the C stack pointer (destination structure pointer is in local 0).
     local.get 0
@@ -86,9 +111,17 @@ tinygo_rewind: // func (state *state) rewind()
     local.get 0
     i32.load 0 // fn := state.entry
     // Prepare to rewind.
+#ifdef __wasm_atomics__
+    global.get __tls_base
+    i32.const tinygo_rewinding@TLSREL
+    i32.add
+    i32.const 1
+    i32.store8 0
+#else
     i32.const 0
     i32.const 1
     i32.store8 tinygo_rewinding // tinygo_rewinding = true;
+#endif
     local.get 0
     i32.const 8
     i32.add
@@ -126,7 +159,11 @@ tinygo_set_panic_rewind_stack_pointer:
 
         .hidden tinygo_rewinding                # @tinygo_rewinding
         .type   tinygo_rewinding,@object
+#ifdef __wasm_atomics__
+        .section        .tbss.tinygo_rewinding,"T",@
+#else
         .section        .bss.tinygo_rewinding,"",@
+#endif
         .globl  tinygo_rewinding
 tinygo_rewinding:
         .int8   0                               # 0x0
@@ -134,7 +171,11 @@ tinygo_rewinding:
 
         .hidden tinygo_panic_rewinding
         .type   tinygo_panic_rewinding,@object
+#ifdef __wasm_atomics__
+        .section        .tbss.tinygo_panic_rewinding,"T",@
+#else
         .section        .bss.tinygo_panic_rewinding,"",@
+#endif
         .globl  tinygo_panic_rewinding
 tinygo_panic_rewinding:
         .int8   0

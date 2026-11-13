@@ -46,6 +46,15 @@ func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 		return errs
 	}
 
+	if strings.Contains(config.Features(), "+atomics") {
+		// Each thread keeps its own current task and panic unwind state.
+		for _, name := range threadLocalGlobals {
+			if g := mod.NamedGlobal(name); !g.IsNil() {
+				g.SetThreadLocal(true)
+			}
+		}
+	}
+
 	// run a check of all of our code
 	if config.VerifyIR() {
 		errs := ircheck.Module(mod)
@@ -213,6 +222,14 @@ func Optimize(mod llvm.Module, config *compileopts.Config) []error {
 	}
 
 	return nil
+}
+
+var threadLocalGlobals = []string{
+	"internal/task.currentTask",
+	"internal/task.panicStackState",
+	"runtime.unwindPendingSignal",
+	"tinygo_rewinding",
+	"tinygo_panic_rewinding",
 }
 
 func blockGlobalAllocPromotion(mod llvm.Module) {

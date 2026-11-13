@@ -4,6 +4,7 @@ import (
 	"go/token"
 	"go/types"
 	"strconv"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 	"tinygo.org/x/go-llvm"
@@ -174,6 +175,16 @@ func (b *builder) createAsyncifyNoSuspendInvoke(fnType llvm.Type, fn llvm.Value,
 	for i := range callArgs {
 		callArgs[i] = wrapper.Param(i + paramOffset)
 	}
+	if direct {
+		// A target that always panics looks noreturn to LLVM, but asyncify returns
+		// from it. A volatile pointer keeps the unwind check after the call.
+		targetGlobal := llvm.AddGlobal(b.mod, fn.Type(), wrapperName+".target.ptr")
+		targetGlobal.SetLinkage(llvm.InternalLinkage)
+		targetGlobal.SetInitializer(fn)
+		load := builder.CreateLoad(fn.Type(), targetGlobal, "")
+		load.SetVolatile(true)
+		target = load
+	}
 	result := builder.CreateCall(fnType, target, callArgs, "")
 	unwindType, unwindLLVMFn := b.getRuntimeFunction("unwindPending")
 	unwinding := builder.CreateCall(unwindType, unwindLLVMFn, []llvm.Value{llvm.Undef(b.dataPtrType)}, "")
@@ -229,6 +240,10 @@ func (b *builder) createAsyncifySuspendInvoke(fnType llvm.Type, fn llvm.Value, a
 		resultGlobal = llvm.AddGlobal(b.mod, fnType.ReturnType(), wrapperName+".result")
 		resultGlobal.SetLinkage(llvm.InternalLinkage)
 		resultGlobal.SetInitializer(llvm.ConstNull(fnType.ReturnType()))
+		if strings.Contains(b.Features, "+atomics") {
+			// Each wasm thread runs its own task, so each thread needs its own result.
+			resultGlobal.SetThreadLocal(true)
+		}
 	}
 	targetWrapper := llvm.AddFunction(b.mod, wrapperName+".target", targetType)
 	targetWrapper.SetLinkage(llvm.InternalLinkage)
@@ -591,7 +606,9 @@ func (b *builder) unwindReturnBlock() llvm.BasicBlock {
 }
 
 func (b *builder) createUnwindReturnOrUnreachable() {
-	if b.usesAsyncifyUnwind() {
+	// Asyncify adds its own return after a call that unwinds. Only a defer frame
+	// needs a real return path here.
+	if b.usesAsyncifyUnwind() && b.hasDeferFrame() {
 		b.CreateBr(b.unwindReturnBlock())
 	} else {
 		b.CreateUnreachable()

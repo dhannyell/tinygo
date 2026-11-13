@@ -29,9 +29,11 @@ type state struct {
 	// Resume uses this per task flag to clear the stack.
 	finishing      bool
 	panicCapturing bool
-	panicOrigin    stackState
-	panicReplay    uintptr
-	panicTarget    uintptr
+	// worker marks the task of a wasm worker thread. It has no asyncify stack.
+	worker      bool
+	panicOrigin stackState
+	panicReplay uintptr
+	panicTarget uintptr
 
 	// nextStack and prevStack link the tasks whose stacks the GC scans.
 	nextStack, prevStack *Task
@@ -125,6 +127,18 @@ var currentTask *Task
 // without switching tasks. A single transient header is therefore sufficient.
 var panicStackState stackState
 
+// EnterWorker makes t the current task of a worker thread. The task cannot
+// pause and cannot unwind a panic.
+func EnterWorker(t *Task) {
+	t.state.worker = true
+	currentTask = t
+}
+
+// OnWorker reports whether the caller runs on a worker thread.
+func OnWorker() bool {
+	return currentTask != nil && currentTask.state.worker
+}
+
 // Current returns the current active task.
 func Current() *Task {
 	return currentTask
@@ -133,6 +147,9 @@ func Current() *Task {
 // Pause suspends the current task and returns to the scheduler.
 // This function may only be called when running on a goroutine stack, not when running on the system stack.
 func Pause() {
+	if currentTask.state.worker {
+		runtimeFatal("a worker thread cannot block")
+	}
 	if *currentTask.state.canaryPtr != stackCanary {
 		runtimeFatal("stack overflow")
 	}

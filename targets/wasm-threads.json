@@ -4,7 +4,6 @@
 	"build-tags":    ["tinygo.wasm.threads"],
 	"gc":            "boehm",
 	"max-stack-alloc": 32768,
-	"panic-unwind":  "none",
 	"cflags": [
 		"-matomics"
 	],

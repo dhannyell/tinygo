@@ -3,6 +3,7 @@
 package runtime
 
 import (
+	"internal/task"
 	"sync/atomic"
 	"unsafe"
 )
@@ -55,6 +56,9 @@ var (
 	gcEpoch       uint32
 )
 
+// workerTasks give each worker a task, so defer works on a worker.
+var workerTasks [maxAllocThreads]task.Task
+
 // RegisterThreadStack names a worker by its stack range. Call it on the main
 // thread before the worker starts, because wasm has no thread id.
 func RegisterThreadStack(lo, hi uintptr) {
@@ -72,7 +76,9 @@ func RegisterThreadStack(lo, hi uintptr) {
 
 // ThreadEnter must be the first call on a new worker, before it uses the heap.
 func ThreadEnter() {
-	threadUnpark(workerIndex())
+	i := workerIndex()
+	task.EnterWorker(&workerTasks[i])
+	threadUnpark(i)
 }
 
 // ThreadWait sleeps until a notify on addr if *addr is value. Only a worker
