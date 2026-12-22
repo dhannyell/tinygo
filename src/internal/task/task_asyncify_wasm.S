@@ -1,6 +1,24 @@
 .globaltype __stack_pointer, i32
 #ifdef __wasm_atomics__
 .globaltype __tls_base, i32
+.globaltype __tls_size, i32, immutable
+.globaltype __tls_align, i32, immutable
+
+.global tinygo_tls_size
+.hidden tinygo_tls_size
+.type tinygo_tls_size,@function
+tinygo_tls_size: // func tlsSize() uintptr
+    .functype tinygo_tls_size (i32) -> (i32)
+    global.get __tls_size
+    end_function
+
+.global tinygo_tls_align
+.hidden tinygo_tls_align
+.type tinygo_tls_align,@function
+tinygo_tls_align: // func tlsAlign() uintptr
+    .functype tinygo_tls_align (i32) -> (i32)
+    global.get __tls_align
+    end_function
 #endif
 
 .functype start_unwind (i32) -> ()

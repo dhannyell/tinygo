@@ -14,10 +14,6 @@ func asyncifyStopUnwindImport()
 func asyncifyStartRewindImport(state unsafe.Pointer)
 
 func startUnwind(frame *deferFrame) bool {
-	if task.OnWorker() {
-		printstring("fatal error: panic on a worker thread\n")
-		return false
-	}
 	frame.PanicState |= panicUnwinding
 	setUnwindSignal(true)
 	task.PanicUnwind()

@@ -27,7 +27,6 @@ type node struct {
 
 var (
 	stacks [workers][]byte
-	tls    [workers][8]uint64
 	ready  atomic.Int32
 	done   atomic.Int32
 	bad    atomic.Int32
@@ -97,8 +96,8 @@ func main() {
 	for i := range workers {
 		stacks[i] = make([]byte, stackSize)
 		low := uintptr(unsafe.Pointer(&stacks[i][0]))
-		runtime.RegisterThreadStack(low, low+stackSize)
-		js.Global().Call("__threadsSpawn", i, low+stackSize, uintptr(unsafe.Pointer(&tls[i])))
+		tlsBase := runtime.RegisterThreadStack(low, low+stackSize)
+		js.Global().Call("__threadsSpawn", i, low+stackSize, tlsBase)
 	}
 	// A Worker starts only while the main thread is in the event loop.
 	for ready.Load() != workers {

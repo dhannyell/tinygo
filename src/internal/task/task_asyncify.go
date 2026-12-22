@@ -29,7 +29,7 @@ type state struct {
 	// Resume uses this per task flag to clear the stack.
 	finishing      bool
 	panicCapturing bool
-	// worker marks the task of a wasm worker thread. It has no asyncify stack.
+	// worker marks the task of a wasm worker thread, which cannot pause.
 	worker      bool
 	panicOrigin stackState
 	panicReplay uintptr
@@ -127,16 +127,16 @@ var currentTask *Task
 // without switching tasks. A single transient header is therefore sufficient.
 var panicStackState stackState
 
-// EnterWorker makes t the current task of a worker thread. The task cannot
-// pause and cannot unwind a panic.
-func EnterWorker(t *Task) {
+// EnterWorker makes t the current task of a worker thread. The bottom of the
+// worker stack [lo, hi) holds the asyncify data of a panic unwind.
+func EnterWorker(t *Task, lo, hi uintptr) {
 	t.state.worker = true
+	t.state.canaryPtr = (*uintptr)(unsafe.Pointer(lo))
+	*t.state.canaryPtr = stackCanary
+	t.state.asyncifysp = unsafe.Pointer(lo + unsafe.Sizeof(uintptr(0)))
+	t.state.csp = unsafe.Pointer(hi)
+	t.state.top = unsafe.Pointer(hi)
 	currentTask = t
-}
-
-// OnWorker reports whether the caller runs on a worker thread.
-func OnWorker() bool {
-	return currentTask != nil && currentTask.state.worker
 }
 
 // Current returns the current active task.

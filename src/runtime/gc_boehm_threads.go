@@ -32,7 +32,8 @@ type threadAllocCache struct {
 // Index 0 is the main thread. The GC sees these globals as roots.
 var allocCaches [maxAllocThreads + 1]threadAllocCache
 
-type threadStack struct{ lo, hi uintptr }
+// threadStack is the stack range of a worker. Its TLS block starts at tls.
+type threadStack struct{ lo, hi, tls uintptr }
 
 var (
 	threadStacks     [maxAllocThreads]threadStack
@@ -56,12 +57,12 @@ var (
 	gcEpoch       uint32
 )
 
-// workerTasks give each worker a task, so defer works on a worker.
+// workerTasks give each worker a task, so defer and recover work on a worker.
 var workerTasks [maxAllocThreads]task.Task
 
-// RegisterThreadStack names a worker by its stack range. Call it on the main
-// thread before the worker starts, because wasm has no thread id.
-func RegisterThreadStack(lo, hi uintptr) {
+// RegisterThreadStack names a worker by its stack range and returns the base of
+// its TLS block. Call it on the main thread before the worker starts.
+func RegisterThreadStack(lo, hi uintptr) (tlsBase uintptr) {
 	if threadStackCount == maxAllocThreads {
 		runtimeFatal("too many threads")
 	}
@@ -70,14 +71,34 @@ func RegisterThreadStack(lo, hi uintptr) {
 		libgc_disable()
 		parallelAlloc = true
 	}
-	threadStacks[threadStackCount] = threadStack{lo, hi}
+	// The TLS block and the panic unwind data use the bottom of the stack.
+	tlsBase = (lo + tlsAlign() - 1) &^ (tlsAlign() - 1)
+	if workerDataStart(tlsBase)+threadMinStack > hi {
+		runtimeFatal("thread stack too small")
+	}
+	threadStacks[threadStackCount] = threadStack{lo, hi, tlsBase}
 	threadStackCount++
+	return tlsBase
 }
+
+// threadMinStack is the smallest stack above the TLS block.
+const threadMinStack = 16 << 10
+
+// workerDataStart is the start of the panic unwind data, above the TLS block.
+func workerDataStart(tlsBase uintptr) uintptr {
+	return align(tlsBase + tlsSize())
+}
+
+//go:linkname tlsSize tinygo_tls_size
+func tlsSize() uintptr
+
+//go:linkname tlsAlign tinygo_tls_align
+func tlsAlign() uintptr
 
 // ThreadEnter must be the first call on a new worker, before it uses the heap.
 func ThreadEnter() {
 	i := workerIndex()
-	task.EnterWorker(&workerTasks[i])
+	task.EnterWorker(&workerTasks[i], workerDataStart(threadStacks[i].tls), threadStacks[i].hi)
 	threadUnpark(i)
 }
 
@@ -205,6 +226,7 @@ func markThreadStacks() {
 		state := atomic.LoadUint32(&threadState[i])
 		if (state == threadHeld || state == threadStopped) && threadSP[i] != 0 {
 			markRoots(threadSP[i], threadStacks[i].hi)
+			markRoots(threadStacks[i].tls, threadStacks[i].tls+tlsSize())
 		}
 	}
 }
