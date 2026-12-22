@@ -5,6 +5,7 @@ package compiler
 
 import (
 	"go/types"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -158,6 +159,48 @@ func (b *builder) simdOp() func([]llvm.Value) llvm.Value {
 		return floatCompare(llvm.FloatUNE)
 	case name == "Greater" && isFloat:
 		return floatCompare(llvm.FloatOGT)
+	case name == "LessEqual" && isFloat:
+		return floatCompare(llvm.FloatOLE)
+	case name == "Max" && isFloat:
+		// LLVM selects MAXPS and MINPS for these forms. Go leaves the result
+		// for NaN and for zeros of opposite sign open.
+		return func(a []llvm.Value) llvm.Value {
+			return b.CreateSelect(b.CreateFCmp(llvm.FloatOGT, a[0], a[1], ""), a[0], a[1], "")
+		}
+	case name == "Min" && isFloat:
+		return func(a []llvm.Value) llvm.Value {
+			return b.CreateSelect(b.CreateFCmp(llvm.FloatOLT, a[0], a[1], ""), a[0], a[1], "")
+		}
+	case name == "Sqrt" && isFloat && result.ElementType().TypeKind() == llvm.FloatTypeKind:
+		return func(a []llvm.Value) llvm.Value {
+			name := "llvm.sqrt.v" + strconv.Itoa(result.VectorSize()) + "f32"
+			typ := llvm.FunctionType(result, []llvm.Type{result}, false)
+			fn := b.mod.NamedFunction(name)
+			if fn.IsNil() {
+				fn = llvm.AddFunction(b.mod, name, typ)
+			}
+			return b.CreateCall(typ, fn, []llvm.Value{a[0]}, "")
+		}
+	case name == "GetLo", name == "GetHi":
+		return func(a []llvm.Value) llvm.Value {
+			n := result.VectorSize()
+			indices := make([]llvm.Value, n)
+			for i := range indices {
+				indices[i] = b.simdIndex(i)
+				if name == "GetHi" {
+					indices[i] = b.simdIndex(i + n)
+				}
+			}
+			return b.CreateShuffleVector(a[0], llvm.Undef(a[0].Type()), llvm.ConstVector(indices, false), "")
+		}
+	case name == "IsZero" && !isFloat:
+		return func(a []llvm.Value) llvm.Value {
+			bits := b.ctx.IntType(a[0].Type().VectorSize() * a[0].Type().ElementType().IntTypeWidth())
+			return b.CreateICmp(llvm.IntEQ, b.CreateBitCast(a[0], bits, ""), llvm.ConstNull(bits), "")
+		}
+	case name == "ClearAVXUpperBits":
+		// LLVM inserts VZEROUPPER itself.
+		return func([]llvm.Value) llvm.Value { return llvm.Value{} }
 	case name == "Equal":
 		return func(a []llvm.Value) llvm.Value {
 			return b.CreateSExt(b.CreateICmp(llvm.IntEQ, a[0], a[1], ""), result, "")
@@ -195,7 +238,8 @@ func (b *builder) simdOp() func([]llvm.Value) llvm.Value {
 		return func(a []llvm.Value) llvm.Value {
 			return b.CreateSelect(b.CreateICmp(llvm.IntSLT, a[2], llvm.ConstNull(a[2].Type()), ""), a[1], a[0], "")
 		}
-	case name == "concatSelectedConstantGrouped" && result.VectorSize() == 8:
+	case name == "concatSelectedConstantGrouped" && result.VectorSize() == 8,
+		name == "concatSelectedConstant" && result.VectorSize() == 4:
 		return b.simdShufps
 	case name == "ConcatPermute128Scalars":
 		return b.simdPerm128
@@ -213,7 +257,7 @@ func (b *builder) simdIndex(i int) llvm.Value {
 func (b *builder) simdShufps(a []llvm.Value) llvm.Value {
 	x, imm, y := a[0], b.CreateZExt(a[1], b.ctx.Int32Type(), ""), a[2]
 	result := llvm.Undef(x.Type())
-	for i := range 8 {
+	for i := range x.Type().VectorSize() {
 		src := x
 		if i&3 >= 2 {
 			src = y

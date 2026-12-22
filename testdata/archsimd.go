@@ -14,6 +14,8 @@ var (
 	valuesA = [8]float32{1.5, -2, 3, 4, 5, 6, 7, 8}
 	valuesB = [8]float32{10, 20, -30, 3, 50, 7, 70, 1}
 	valuesC = [8]float32{0, float32(math.NaN()), 3, 0, 5, 0, 7, 0}
+	valuesD = [4]float32{float32(math.NaN()), 0, 3, -4}
+	valuesE = [4]float32{1, float32(math.Copysign(0, -1)), 3, 5}
 	groups  = [8]int32{-1, 0, -1, 0, 0, -1, 0, -1}
 )
 
@@ -26,6 +28,16 @@ type layout struct {
 
 func show(name string, v archsimd.Float32x8) {
 	var out [8]float32
+	v.StoreArray(&out)
+	print(name)
+	for _, value := range out {
+		print(" ", math.Float32bits(value))
+	}
+	println()
+}
+
+func show4(name string, v archsimd.Float32x4) {
+	var out [4]float32
 	v.StoreArray(&out)
 	print(name)
 	for _, value := range out {
@@ -68,6 +80,23 @@ func main() {
 	show("perm-high", a.ConcatPermute128Scalars(1, 3, b))
 	show("perm-cross", a.ConcatPermute128Scalars(3, 0, b))
 
+	d, e := load4At(&valuesD), load4At(&valuesE)
+	println("lessequal", d.LessEqual(e).ToBits(), e.LessEqual(d).ToBits())
+	show4("shuffle4-low", d.ConcatPermuteScalars(0, 1, 4, 5, e))
+	show4("shuffle4-mixed", d.ConcatPermuteScalars(3, 1, 6, 4, e))
+
+	wide := loadAt(&valuesB)
+	show("sqrt", wide.Sqrt())
+	show4("lo", wide.GetLo())
+	show4("hi", wide.GetHi())
+	// No NaN or signed zeros here: Go treats Min and Max as commutative.
+	show4("min", wide.GetLo().Min(wide.GetHi()))
+	show4("max", wide.GetLo().Max(wide.GetHi()))
+
+	bits := archsimd.LoadInt32x8Array(&groups)
+	println("iszero", bits.IsZero(), bits.Xor(bits).IsZero())
+	archsimd.ClearAVXUpperBits()
+
 	// The vector in a heap value and at a misaligned address must not fault.
 	value := new(layout)
 	value.before = 11
@@ -89,3 +118,6 @@ func storeAt(p *[8]float32, v archsimd.Float32x8) { v.StoreArray(p) }
 
 //go:noinline
 func loadAt(p *[8]float32) archsimd.Float32x8 { return archsimd.LoadFloat32x8Array(p) }
+
+//go:noinline
+func load4At(p *[4]float32) archsimd.Float32x4 { return archsimd.LoadFloat32x4Array(p) }
