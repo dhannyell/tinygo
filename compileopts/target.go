@@ -517,6 +517,7 @@ func defaultTarget(options *Options) (*TargetSpec, error) {
 				"--image-base", "0x400000",
 			)
 			spec.RTLib = "compiler-rt"
+			spec.ExtraFiles = append(spec.ExtraFiles, "src/runtime/callback_windows_amd64.S")
 			// The threads scheduler is opt-in. COFF links report undefined
 			// symbols in unused code, so add its files only when it is used.
 			if options.Scheduler == "threads" {

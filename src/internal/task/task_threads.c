@@ -92,6 +92,19 @@ int tinygo_task_start(uintptr_t fn, void *args, void *task, HANDLE *thread, uint
     return 0;
 }
 
+// Make the current thread, which Go did not start, run as this task.
+void tinygo_task_attach(void *task, HANDLE *thread, void *context) {
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
+                    thread, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    TlsSetValue(thread_handle_slot, *thread);
+    TlsSetValue(current_task_slot, task);
+}
+
+void tinygo_task_detach(void) {
+    CloseHandle(TlsGetValue(thread_handle_slot));
+    TlsSetValue(current_task_slot, NULL);
+}
+
 // The ucrt has no sched_yield.
 int sched_yield(void) {
     SwitchToThread();

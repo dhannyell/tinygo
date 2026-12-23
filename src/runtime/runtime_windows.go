@@ -25,6 +25,9 @@ func _LoadLibraryExW(lpLibFileName *uint16, hFile uintptr, dwFlags uint32) uintp
 //export Sleep
 func _Sleep(milliseconds uint32)
 
+//export GetLastError
+func _GetLastError() uint32
+
 const _LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800
 
 //export GetProcAddress
@@ -262,21 +265,25 @@ func growHeap() bool {
 func syscall_loadsystemlibrary(filename *uint16) (handle, err uintptr) {
 	handle = _LoadLibraryExW(filename, 0, _LOAD_LIBRARY_SEARCH_SYSTEM32)
 	if handle == 0 {
-		panic("todo: get error")
+		err = uintptr(_GetLastError())
 	}
 	return
 }
 
 //go:linkname syscall_loadlibrary syscall.loadlibrary
 func syscall_loadlibrary(filename *uint16) (handle, err uintptr) {
-	panic("todo: syscall.loadlibrary")
+	handle = _LoadLibraryExW(filename, 0, 0)
+	if handle == 0 {
+		err = uintptr(_GetLastError())
+	}
+	return
 }
 
 //go:linkname syscall_getprocaddress syscall.getprocaddress
 func syscall_getprocaddress(handle uintptr, procname *byte) (outhandle, err uintptr) {
 	outhandle = getProcAddress(handle, procname)
 	if outhandle == 0 {
-		panic("todo: get error")
+		err = uintptr(_GetLastError())
 	}
 	return
 }

@@ -836,6 +836,26 @@ func TestWindowsThreads(t *testing.T) {
 	runPlatTests(options, []string{"atomic.go", "channel.go", "gc.go", "threadsgc.go", "timers.go"}, t)
 }
 
+// TestWindowsCallback runs Go functions that C calls through
+// syscall.NewCallback. Only the threads scheduler accepts foreign threads.
+func TestWindowsCallback(t *testing.T) {
+	t.Parallel()
+	options := optionsFromOSARCH("windows/amd64", sema)
+	emuCheck(t, options)
+	for _, test := range []struct{ scheduler, name string }{
+		{"tasks", "wincallback.go"},
+		{"threads", "wincallback.go"},
+		{"threads", "wincallbackthreads.go"},
+	} {
+		t.Run(test.scheduler+"/"+test.name, func(t *testing.T) {
+			t.Parallel()
+			options := compileopts.Options(options)
+			options.Scheduler = test.scheduler
+			runTest(test.name, options, t, nil, nil)
+		})
+	}
+}
+
 // TestWindowsStackOverflow checks that a large frame past the end of a
 // goroutine stack stops the program on windows/amd64.
 func TestWindowsStackOverflow(t *testing.T) {

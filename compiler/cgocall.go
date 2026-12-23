@@ -23,8 +23,12 @@ func (b *builder) isCgoCallback() bool {
 	if b.GOOS != "windows" || b.GOARCH != "amd64" || !b.info.exported || b.fn.Pkg == nil {
 		return false
 	}
-	// The runtime calls its own exported functions on the stack it needs.
+	// The runtime calls its own exported functions on the stack it needs,
+	// except the one that runs the callbacks of syscall.NewCallback.
 	path := b.fn.Pkg.Pkg.Path()
+	if path == "runtime" && b.info.linkName == "tinygo_windowsCallback" {
+		return true
+	}
 	return path != "runtime" && !strings.HasPrefix(path, "runtime/") && !strings.HasPrefix(path, "internal/")
 }
 

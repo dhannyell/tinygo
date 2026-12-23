@@ -11,6 +11,67 @@ import "unsafe"
 // Registers can hold the only pointer to an object.
 type threadRegs [156]uintptr
 
+var (
+	attachLock  PMutex
+	attachFirst Task  // the task of a thread while it allocates its own
+	idleTasks   *Task // tasks to use again, linked by Next
+)
+
+// AttachThread prepares a thread that Go did not start for Go code, until
+// DetachThread. It returns false if the thread already runs a goroutine.
+func AttachThread(stackTop uintptr) bool {
+	if tinygo_task_current() != nil {
+		return false
+	}
+	attachLock.Lock()
+	if idleTasks == nil {
+		// An allocation can start the GC, which needs a current task.
+		addThread(&attachFirst, stackTop)
+		idleTasks = &Task{}
+		removeThread(&attachFirst)
+	}
+	// A global must refer to t until t is in activeTasks: before that, the GC
+	// does not scan this stack.
+	t := idleTasks
+	*t = Task{Next: t.Next}
+	addThread(t, stackTop)
+	idleTasks = t.Next
+	t.Next = nil
+	attachLock.Unlock()
+	return true
+}
+
+// DetachThread ends what AttachThread started.
+func DetachThread() {
+	t := Current()
+	attachLock.Lock()
+	t.Next = idleTasks
+	idleTasks = t
+	removeThread(t)
+	attachLock.Unlock()
+}
+
+func addThread(t *Task, stackTop uintptr) {
+	t.state.stackTop = stackTop
+	tinygo_task_attach(t, &t.state.thread)
+	activeTaskLock.Lock()
+	t.state.QueueNext = activeTasks
+	activeTasks = t
+	activeTaskCount++
+	activeTaskLock.Unlock()
+}
+
+func removeThread(t *Task) {
+	exit(t)
+	tinygo_task_detach()
+}
+
+//go:linkname tinygo_task_attach tinygo_task_attach
+func tinygo_task_attach(t *Task, thread *threadID)
+
+//export tinygo_task_detach
+func tinygo_task_detach()
+
 //go:noheap
 func stopOtherThreads(current *Task) {
 	gcState.Store(gcStateStopped)
