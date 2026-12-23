@@ -140,6 +140,12 @@ var heapMaxSize uintptr
 var heapStart, heapEnd uintptr
 
 func preinit() {
+	// Windows charges committed memory to the system limit, even when nothing
+	// touches it. Do not commit a heap for a GC that gets its own memory.
+	if !needsStaticHeap {
+		return
+	}
+
 	// Allocate a large chunk of virtual memory. Because it is virtual, it won't
 	// really be allocated in RAM. Memory will only be allocated when it is
 	// first touched.
