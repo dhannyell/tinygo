@@ -117,24 +117,22 @@ func UnlockOSThread() {
 // point of the call.
 func KeepAlive(x interface{})
 
-// AddCleanup is a dummy cleanup implementation. It doesn't do any cleaning up.
+// AddCleanup calls cleanup(arg) some time after ptr is no longer reachable.
 //
-// We base this on the following loophole in the official runtime.AddCleanup
-// documentation:
+// Only the Boehm GC runs cleanups. The other GCs ignore them, which the Go
+// documentation permits:
 //
 // > The cleanup(arg) call is not always guaranteed to run; in particular it is
 // > not guaranteed to run before program exit.
-//
-// So it's technically correct (the best kind of correct) to not run any
-// cleanups. But of course, this can lead to resource leaks so cleanups may need
-// to be implemented eventually.
 func AddCleanup[T, S any](ptr *T, cleanup func(S), arg S) Cleanup {
-	return Cleanup{}
+	if ptr == nil {
+		panic("runtime.AddCleanup: ptr is nil")
+	}
+	if p, ok := any(arg).(*T); ok && p == ptr {
+		panic("runtime.AddCleanup: ptr is equal to arg, cleanup will never run")
+	}
+	return addCleanup(unsafe.Pointer(ptr), func() { cleanup(arg) })
 }
-
-type Cleanup struct{}
-
-func (c Cleanup) Stop() {}
 
 //go:linkname registerWeakPointer weak.runtime_registerWeakPointer
 func registerWeakPointer(ptr unsafe.Pointer) unsafe.Pointer {

@@ -581,6 +581,7 @@ func TestBuild(t *testing.T) {
 			"finalizeridle.go",
 			"finalizerlarge.go",
 			"finalizerinvariants.go",
+			"cleanup.go",
 		} {
 			name := name
 			t.Run(name, func(t *testing.T) {

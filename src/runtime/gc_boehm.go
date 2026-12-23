@@ -61,6 +61,12 @@ type boehmFinalizer struct {
 	offset uintptr
 	fn     interface{}
 	ptr    unsafe.Pointer // keeps the object alive after Boehm dequeues its callback
+
+	// An entry from AddCleanup has cleanup set and fn nil. Stop clears cleanup.
+	isCleanup bool
+	cleanup   func()
+	// waiting lists the cleanups that must wait until this finalizer has run.
+	waiting *boehmFinalizer
 }
 
 var (
@@ -338,7 +344,7 @@ func SetFinalizer(obj interface{}, finalizer interface{}) {
 	replaced := false
 	var prev *boehmFinalizer
 	for n := head; n != nil; n = n.next {
-		if n.offset == offset {
+		if n.offset == offset && !n.isCleanup {
 			if prev == nil {
 				head = n.next
 			} else {
@@ -377,12 +383,81 @@ func SetFinalizer(obj interface{}, finalizer interface{}) {
 	KeepAlive(obj)
 }
 
+// Cleanup is a handle to a cleanup call. See AddCleanup.
+type Cleanup struct{ entry *boehmFinalizer }
+
+// Stop cancels the cleanup call, if it did not start yet.
+func (c Cleanup) Stop() {
+	if c.entry == nil {
+		return
+	}
+	// The entry stays in the list of the object until the object dies.
+	gcLock.Lock()
+	c.entry.cleanup = nil
+	gcLock.Unlock()
+}
+
+func addCleanup(ptr unsafe.Pointer, cleanup func()) Cleanup {
+	entry := &boehmFinalizer{isCleanup: true, cleanup: cleanup}
+	gcLock.Lock()
+	base := libgc_base(uintptr(ptr))
+	if base == 0 {
+		// Not a heap object, so it never becomes unreachable.
+		gcLock.Unlock()
+		return Cleanup{}
+	}
+	boehmPrependFinalizers(base, entry)
+	numFinalizers++
+	finalizersSinceGC++
+	initFinalizerScheduler()
+	gcResumeWorld()
+	gcLock.Unlock()
+	KeepAlive(ptr)
+	return Cleanup{entry}
+}
+
+// boehmPrependFinalizers adds a list of entries to the object at base. Call it
+// with gcLock held.
+func boehmPrependFinalizers(base uintptr, list *boehmFinalizer) {
+	old := libgc_register_finalizer(base, uintptr(unsafe.Pointer(list)))
+	if old == ^uintptr(0) {
+		runtimeFatal("gc: cannot register finalizer")
+	}
+	last := list
+	for last.next != nil {
+		last = last.next
+	}
+	last.next = (*boehmFinalizer)(unsafe.Pointer(old))
+}
+
 //export tinygo_runtime_bdwgc_finalizer
 func boehmQueueFinalizer(obj unsafe.Pointer, data unsafe.Pointer) {
+	var finalizer, cleanups *boehmFinalizer
 	for n := (*boehmFinalizer)(data); n != nil; {
 		next := n.next
+		if n.isCleanup {
+			n.next = cleanups
+			cleanups = n
+			n = next
+			continue
+		}
+		finalizer = n
 		numFinalizers--
 		n.ptr = unsafe.Add(obj, n.offset)
+		n.next = finalizerPending
+		finalizerPending = n
+		finalizerQueued = true
+		n = next
+	}
+	if finalizer != nil {
+		// The finalizer can make the object reachable again, so the cleanups
+		// stay registered. drainFinalizers gives them back to the object.
+		finalizer.waiting = cleanups
+		return
+	}
+	for n := cleanups; n != nil; {
+		next := n.next
+		numFinalizers--
 		n.next = finalizerPending
 		finalizerPending = n
 		finalizerQueued = true
@@ -435,16 +510,23 @@ func drainFinalizers() {
 	for {
 		gcLock.Lock()
 		n := finalizerPending
-		if n != nil {
-			finalizerPending = n.next
-		}
-		gcLock.Unlock()
 		if n == nil {
+			gcLock.Unlock()
 			break
 		}
-		ptr, fn := n.ptr, n.fn
+		finalizerPending = n.next
+		entry := *n
 		*n = boehmFinalizer{}
-		callFinalizer(ptr, fn)
+		if entry.waiting != nil {
+			boehmPrependFinalizers(libgc_base(uintptr(entry.ptr)), entry.waiting)
+			gcResumeWorld()
+		}
+		gcLock.Unlock()
+		if !entry.isCleanup {
+			callFinalizer(entry.ptr, entry.fn)
+		} else if entry.cleanup != nil {
+			entry.cleanup()
+		}
 	}
 	finalizerDraining = false
 }
